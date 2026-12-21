@@ -7,7 +7,9 @@ const supabase = createClient('https://kablwbdscgrlcqmbtxfh.supabase.co', 'sb_pu
 
 const tracks = [
   { id: 1, title: 'EL TITI', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'sunset', duration: '3:02', youtubeId: 'f7CGykdr44I' },
-  { id: 2, title: 'MODITA ANTIGUA', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'ocean', duration: '3:18', youtubeId: 'W069xaYzf2o' }
+  { id: 2, title: 'MODITA ANTIGUA', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'ocean', duration: '3:18', youtubeId: 'W069xaYzf2o', genre: 'Urbano' },
+  { id: 3, title: 'HAY AMORES', artist: 'Silvestre Dangond', album: 'Vallenato 2026', color: 'violet', duration: '—', youtubeId: 'WAD3jFlRLsU', genre: 'Vallenato' },
+  { id: 4, title: 'EL RITMO QUE NOS UNE', artist: 'Ryan Castro, SOG & Selección Colombia', album: 'Urbano colombiano', color: 'green', duration: '—', youtubeId: '6Y1dtxb-2lE', genre: 'Urbano' }
 ];
 
 function App() {
@@ -15,6 +17,7 @@ function App() {
   const [playing, setPlaying] = useState(false);
   const [tab, setTab] = useState('Inicio');
   const [query, setQuery] = useState('');
+  const [genre, setGenre] = useState('Todos');
   const [liked, setLiked] = useState([]);
   const [localTracks, setLocalTracks] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -34,7 +37,7 @@ function App() {
   const requestPremium = async () => { if (!session) {setAuthOpen(true); setAuthMessage('Inicia sesión para solicitar Premium.'); return;} const {error} = await supabase.rpc('miusi_k_request_premium'); setAuthMessage(error ? error.message : 'Solicitud enviada. El administrador revisará tu solicitud.'); };
   const reviewPremium = async (requestId, approve) => { const {error} = await supabase.rpc('miusi_k_admin_review_request', {p_request_id:requestId, p_approve:approve, p_days:30}); if (error) {setAuthMessage(error.message); return;} const {data} = await supabase.rpc('miusi_k_admin_list_requests'); setAdminRequests(data || []); setAuthMessage(approve ? 'Premium activado por 30 días.' : 'Solicitud rechazada.'); };
   const allTracks = [...tracks, ...localTracks];
-  const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase())), [query, localTracks]);
+  const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, genre]);
   const choose = (track) => { setActive(track); if (track.youtubeId) { if (audioRef.current) audioRef.current.pause(); setPlaying(true); } else if (track.url && audioRef.current) { audioRef.current.src = track.url; audioRef.current.play().catch(() => setPlaying(false)); } else setPlaying(false); };
   const toggle = () => { if (active.youtubeId) { setAuthMessage('Usa los controles del reproductor de YouTube para reproducir o pausar.'); return; } if (active.url && audioRef.current) { if (playing) audioRef.current.pause(); else audioRef.current.play().catch(() => {}); } setPlaying(!playing); };
   const upload = (e) => { const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('audio/')); const added = files.map((f,i) => ({ id: Date.now()+i, title: f.name.replace(/\.[^.]+$/, ''), artist: 'Tu dispositivo', album: 'Archivos locales', color: ['ocean','violet','green'][i%3], duration: '—', url: URL.createObjectURL(f) })); setLocalTracks(old => [...old,...added]); if (added[0]) choose(added[0]); e.target.value=''; };
@@ -55,7 +58,7 @@ function App() {
       <div className="content">
         <section className="welcome"><div><span className="eyebrow">TU MÚSICA, TU ESPACIO</span><h1>Que suene lo que<br/><em>te mueve.</em></h1><p>Descubre nuevos sonidos y disfruta tu música a tu manera.</p><button className="primary-btn" onClick={()=>choose(tracks[0])}><Play size={17} fill="currentColor"/> Explorar música</button></div><div className="hero-art"><div className="disc"><div className="disc-center"><Music2 size={34}/></div></div><span className="orbit orbit-one"/><span className="orbit orbit-two"/><span className="floating-note">♫</span></div></section>
         <section className="section"><div className="section-heading"><div><span className="eyebrow">SELECCIÓN MIUSI K</span><h2>{query ? 'Resultados' : tab==='Favoritos'?'Tus favoritos':'Para descubrir'}</h2></div><span className="muted">{filtered.length} canciones</span></div>
-          <div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button><span className="duration">{t.duration}</span></div>)}
+          <div className="genre-filters">{['Todos','Urbano','Vallenato'].map(g=><button key={g} className={genre===g?'genre-chip selected':'genre-chip'} onClick={()=>setGenre(g)}>{g}</button>)}</div><div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button><span className="duration">{t.duration}</span></div>)}
             {!filtered.length&&<div className="empty">No encontramos canciones con ese nombre.</div>}
           </div>
           {active.youtubeId && <div className="section video-player"><div className="section-heading"><div><span className="eyebrow">REPRODUCCIÓN EN LÍNEA</span><h2>{active.title}</h2><p className="muted">{active.artist} · Reproductor oficial de YouTube</p></div></div><div style={{position:'relative',width:'100%',paddingTop:'56.25%',borderRadius:16,overflow:'hidden',background:'#000'}}><iframe title={active.title} src={`https://www.youtube-nocookie.com/embed/${active.youtubeId}?autoplay=1&rel=0`} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen style={{position:'absolute',inset:0,width:'100%',height:'100%',border:0}} /></div><p className="muted">La reproducción usa el reproductor oficial y sus controles. La disponibilidad depende de YouTube y del titular del video.</p></div>}
