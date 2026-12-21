@@ -31,13 +31,39 @@ function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [adminRequests, setAdminRequests] = useState([]);
+  const [adminTracks, setAdminTracks] = useState([]);
+  const [trackForm, setTrackForm] = useState({title:'',artist:'',album:'',genre:'Internacional',audio_url:'',artwork_url:'',rights_holder:'',license_type:'',permission_reference:''});
+  const [trackMessage, setTrackMessage] = useState('');
   const [isAdmin, setIsAdmin] = useState(false);
   const [premiumStatus, setPremiumStatus] = useState('');
   const audioRef = useRef(null);
   useEffect(() => { supabase.auth.getSession().then(({data}) => setSession(data.session)); const {data: listener} = supabase.auth.onAuthStateChange((_event, current) => setSession(current)); return () => listener.subscription.unsubscribe(); }, []);
-  useEffect(() => { let alive = true; async function loadAccount() { if (!session) { setIsAdmin(false); setAdminRequests([]); setPremiumStatus(''); return; } const {data: requests, error} = await supabase.rpc('miusi_k_admin_list_requests'); if (!alive) return; if (!error) { setIsAdmin(true); setAdminRequests(requests || []); } else setIsAdmin(false); const {data: subs} = await supabase.from('premium_subscriptions').select('status, expires_at').eq('user_id', session.user.id).order('expires_at', {ascending:false}).limit(1); if (!alive) return; if (subs && subs.length && subs[0].status === 'active' && new Date(subs[0].expires_at) > new Date()) setPremiumStatus('Premium activo hasta ' + new Date(subs[0].expires_at).toLocaleDateString('es-CO')); else setPremiumStatus('Sin Premium activo'); } loadAccount(); return () => {alive = false;}; }, [session]);
+  useEffect(() => { let alive = true; async function loadAccount() { if (!session) { setIsAdmin(false); setAdminRequests([]); setPremiumStatus(''); return; } const {data: requests, error} = await supabase.rpc('miusi_k_admin_list_requests'); if (!alive) return; if (!error) { setIsAdmin(true); setAdminRequests(requests || []); const {data: musicRows} = await supabase.from('music_tracks').select('*').order('created_at',{ascending:false}); if (alive) setAdminTracks(musicRows || []); } else setIsAdmin(false); const {data: subs} = await supabase.from('premium_subscriptions').select('status, expires_at').eq('user_id', session.user.id).order('expires_at', {ascending:false}).limit(1); if (!alive) return; if (subs && subs.length && subs[0].status === 'active' && new Date(subs[0].expires_at) > new Date()) setPremiumStatus('Premium activo hasta ' + new Date(subs[0].expires_at).toLocaleDateString('es-CO')); else setPremiumStatus('Sin Premium activo'); } loadAccount(); return () => {alive = false;}; }, [session]);
   const handleAuth = async (event) => { event.preventDefault(); setAuthMessage('Procesando...'); if (authMode === 'signup') { const {error} = await supabase.auth.signUp({email:email.trim(), password}); setAuthMessage(error ? error.message : 'Cuenta creada. Revisa tu correo para confirmar el registro.'); } else { const {error} = await supabase.auth.signInWithPassword({email:email.trim(), password}); setAuthMessage(error ? error.message : 'Sesión iniciada correctamente.'); if (!error) setAuthOpen(false); } };
   const requestPremium = async () => { if (!session) {setAuthOpen(true); setAuthMessage('Inicia sesión para solicitar Premium.'); return;} const {error} = await supabase.rpc('miusi_k_request_premium'); setAuthMessage(error ? error.message : 'Solicitud enviada. El administrador revisará tu solicitud.'); };
+  const addMusicTrack = async (event) => {
+    event.preventDefault();
+    if (!session || !isAdmin) return;
+    const values = {...trackForm, title:trackForm.title.trim(), artist:trackForm.artist.trim(), audio_url:trackForm.audio_url.trim(), rights_holder:trackForm.rights_holder.trim(), license_type:trackForm.license_type.trim(), permission_reference:trackForm.permission_reference.trim()};
+    if (!/^https:\/\//i.test(values.audio_url)) { setTrackMessage('La URL del audio debe comenzar por https://'); return; }
+    if (!values.permission_reference) { setTrackMessage('Registra una referencia de autorización o licencia antes de guardar.'); return; }
+    const {error} = await supabase.from('music_tracks').insert({...values, permission_confirmed:false, status:'pending'});
+    if (error) { setTrackMessage('No se pudo guardar: '+error.message); return; }
+    const {data} = await supabase.from('music_tracks').select('*').order('created_at',{ascending:false});
+    setAdminTracks(data || []);
+    setTrackForm({title:'',artist:'',album:'',genre:'Internacional',audio_url:'',artwork_url:'',rights_holder:'',license_type:'',permission_reference:''});
+    setTrackMessage('Canción registrada como pendiente. Aún no es visible para los oyentes.');
+  };
+  const reviewMusicTrack = async (track, approve) => {
+    if (approve && (!track.permission_reference || !track.rights_holder || !track.license_type)) { setTrackMessage('No se puede publicar: faltan titular, licencia o referencia de autorización.'); return; }
+    const {error} = await supabase.from('music_tracks').update({status:approve?'approved':'rejected',permission_confirmed:approve,updated_at:new Date().toISOString()}).eq('id',track.id);
+    if (error) { setTrackMessage('No se pudo actualizar: '+error.message); return; }
+    const {data} = await supabase.from('music_tracks').select('*').order('created_at',{ascending:false});
+    setAdminTracks(data || []);
+    setTrackMessage(approve?'Canción publicada en el catálogo.':'Canción rechazada.');
+    const {data: publicRows} = await supabase.from('music_tracks').select('id,title,artist,album,genre,duration_seconds,audio_url,artwork_url').eq('status','approved').eq('permission_confirmed',true).order('created_at',{ascending:false});
+    if (publicRows) setOnlineTracks(publicRows.map(row=>({id:row.id,title:row.title,artist:row.artist,album:row.album||'Sencillo',genre:row.genre||'Internacional',duration:row.duration_seconds?formatTime(row.duration_seconds):'—',url:row.audio_url,color:'ocean',artwork:row.artwork_url})));
+  };
   const reviewPremium = async (requestId, approve) => { const {error} = await supabase.rpc('miusi_k_admin_review_request', {p_request_id:requestId, p_approve:approve, p_days:30}); if (error) {setAuthMessage(error.message); return;} const {data} = await supabase.rpc('miusi_k_admin_list_requests'); setAdminRequests(data || []); setAuthMessage(approve ? 'Premium activado por 30 días.' : 'Solicitud rechazada.'); };
   useEffect(() => { let alive = true; async function loadMusicCatalog() { setCatalogLoading(true); const {data, error} = await supabase.from('music_tracks').select('id,title,artist,album,genre,duration_seconds,audio_url,artwork_url').eq('status','approved').eq('permission_confirmed',true).order('created_at',{ascending:false}); if (!alive) return; if (!error && data) setOnlineTracks(data.map(row => ({id:row.id,title:row.title,artist:row.artist,album:row.album || 'Sencillo',genre:row.genre || 'Internacional',duration:row.duration_seconds ? formatTime(row.duration_seconds) : '—',url:row.audio_url,color:'ocean',artwork:row.artwork_url}))); setCatalogLoading(false); } loadMusicCatalog(); return () => {alive=false;}; }, []);
   const allTracks = [...onlineTracks, ...tracks, ...localTracks];
@@ -98,7 +124,25 @@ function App() {
 
         </section>
         <section className="section two-cards"><div className="info-card upload-card"><div className="card-icon"><Upload/></div><div><span className="eyebrow">TU COLECCIÓN</span><h3>Tu música también cuenta.</h3><p>Agrega archivos de audio de tu dispositivo y escúchalos aquí.</p><button className="outline-btn" onClick={()=>document.getElementById('audio-upload').click()}>Agregar música</button></div></div><div className="info-card premium-card" id="premium"><div className="card-icon"><Crown/></div><div><span className="eyebrow">MIUSI K PREMIUM</span><h3>Más música. Más libertad.</h3><p>Acceso Premium por 30 días, sujeto a aprobación manual.</p><strong>$10.000 <small>COP / 30 días</small></strong><button className="outline-btn light" onClick={requestPremium}>Solicitar Premium</button>{premiumStatus && <p className="premium-status">{premiumStatus}</p>}{authMessage && <p className="premium-status">{authMessage}</p>}</div></div></section>
-        {isAdmin && <section className="section admin-panel"><span className="eyebrow">ADMINISTRACIÓN</span><h2>Solicitudes Premium</h2>{adminRequests.length ? adminRequests.map(req => <div className="admin-request" key={req.request_id}><div><b>{req.email}</b><small>{new Date(req.requested_at).toLocaleString('es-CO')} · {req.status}</small></div>{req.status === 'pending' && <div className="admin-actions"><button onClick={() => reviewPremium(req.request_id, true)}>Aprobar 30 días</button><button onClick={() => reviewPremium(req.request_id, false)}>Rechazar</button></div>}</div>) : <p className="muted">No hay solicitudes todavía.</p>}</section>}
+        {isAdmin && <section className="section admin-panel"><span className="eyebrow">ADMINISTRACIÓN</span><h2>Solicitudes Premium</h2>{adminRequests.length ? adminRequests.map(req => <div className="admin-request" key={req.request_id}><div><b>{req.email}</b><small>{new Date(req.requested_at).toLocaleString('es-CO')} · {req.status}</small></div>{req.status === 'pending' && <div className="admin-actions"><button onClick={() => reviewPremium(req.request_id, true)}>Aprobar 30 días</button><button onClick={() => reviewPremium(req.request_id, false)}>Rechazar</button></div>}</div>) : <p className="muted">No hay solicitudes todavía.</p>}
+          <div className="admin-music"><h2>Catálogo musical</h2><p className="muted">Registra audio alojado en una fuente que permita expresamente reproducirlo en MIUSI K. La URL por sí sola no concede derechos.</p>
+            <form className="music-admin-form" onSubmit={addMusicTrack}>
+              <input required placeholder="Nombre de la canción" value={trackForm.title} onChange={e=>setTrackForm({...trackForm,title:e.target.value})}/>
+              <input required placeholder="Artista" value={trackForm.artist} onChange={e=>setTrackForm({...trackForm,artist:e.target.value})}/>
+              <input placeholder="Álbum (opcional)" value={trackForm.album} onChange={e=>setTrackForm({...trackForm,album:e.target.value})}/>
+              <select value={trackForm.genre} onChange={e=>setTrackForm({...trackForm,genre:e.target.value})}>{genres.filter(g=>g!=='Todos').map(g=><option key={g}>{g}</option>)}</select>
+              <input required type="url" placeholder="URL HTTPS directa del audio" value={trackForm.audio_url} onChange={e=>setTrackForm({...trackForm,audio_url:e.target.value})}/>
+              <input type="url" placeholder="URL de portada (opcional)" value={trackForm.artwork_url} onChange={e=>setTrackForm({...trackForm,artwork_url:e.target.value})}/>
+              <input required placeholder="Titular de los derechos" value={trackForm.rights_holder} onChange={e=>setTrackForm({...trackForm,rights_holder:e.target.value})}/>
+              <input required placeholder="Licencia o permiso concedido" value={trackForm.license_type} onChange={e=>setTrackForm({...trackForm,license_type:e.target.value})}/>
+              <input required placeholder="Referencia o enlace a la autorización" value={trackForm.permission_reference} onChange={e=>setTrackForm({...trackForm,permission_reference:e.target.value})}/>
+              <button className="outline-btn" type="submit">Registrar canción pendiente</button>
+            </form>
+            {trackMessage && <p className="auth-message">{trackMessage}</p>}
+            <h3>Canciones registradas ({adminTracks.length})</h3>
+            {adminTracks.map(track=><div className="admin-request" key={track.id}><div><b>{track.title} · {track.artist}</b><small>{track.genre} · {track.status} · Titular: {track.rights_holder}</small></div><div className="admin-actions">{track.status==='pending' && <><button onClick={()=>reviewMusicTrack(track,true)}>Aprobar y publicar</button><button onClick={()=>reviewMusicTrack(track,false)}>Rechazar</button></>}</div></div>)}
+          </div>
+        </section>}
         <footer>© 2026 MIUSI K · Proyecto musical independiente</footer>
       </div>
     </main>
