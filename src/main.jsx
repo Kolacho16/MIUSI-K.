@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { createRoot } from 'react-dom/client';
-import { Search, Home, Library, Heart, Play, Pause, SkipBack, SkipForward, Volume2, Plus, Crown, Music2, Upload, Menu, X, Download } from 'lucide-react';
+import { Search, Home, Library, Heart, Play, Pause, SkipBack, SkipForward, Volume2, Plus, Music2, Upload, Menu, X, Download } from 'lucide-react';
 import './style.css';
 const supabase = createClient('https://kablwbdscgrlcqmbtxfh.supabase.co', 'sb_publishable_qxkN07FR4vnmppgsXMdapw_aUMH5Kf4');
 
@@ -9,6 +9,11 @@ const supabase = createClient('https://kablwbdscgrlcqmbtxfh.supabase.co', 'sb_pu
 const tracks = [];
 const genres = ['Todos','Popular','Vallenato','Salsa','Merengue','Reguetón','Urbano','Cumbia','Llanera','Carranga','Champeta','Internacional'];
 const emptyTrack = { id: 'miusi-empty', title: 'MIUSI K', artist: 'Selecciona una canción', album: 'Tu espacio musical', color: 'green', duration: '—', genre: 'Todos' };
+const LIBRARY_DB = 'miusi_k_local_library';
+const LIBRARY_STORE = 'audio_files';
+function openLocalLibrary() { return new Promise((resolve, reject) => { const request = indexedDB.open(LIBRARY_DB, 1); request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(LIBRARY_STORE)) request.result.createObjectStore(LIBRARY_STORE, {keyPath:'id'}); }; request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); }); }
+async function saveLocalAudio(file, id) { const db = await openLocalLibrary(); return new Promise((resolve, reject) => { const tx = db.transaction(LIBRARY_STORE, 'readwrite'); tx.objectStore(LIBRARY_STORE).put({id, title:file.name.replace(/\\.[^.]+$/, ''), artist:'Tu dispositivo', album:'Archivos locales', genre:'Internacional', blob:file}); tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => { db.close(); reject(tx.error); }; }); }
+async function readLocalAudio() { const db = await openLocalLibrary(); return new Promise((resolve, reject) => { const tx = db.transaction(LIBRARY_STORE, 'readonly'); const request = tx.objectStore(LIBRARY_STORE).getAll(); request.onsuccess = () => { const rows = request.result || []; db.close(); resolve(rows.map(row => ({...row, color:'ocean', duration:'—', url:URL.createObjectURL(row.blob)}))); }; request.onerror = () => { db.close(); reject(request.error); }; }); }
 
 function App() {
   const [active, setActive] = useState(emptyTrack);
@@ -30,19 +35,16 @@ function App() {
   const [authMode, setAuthMode] = useState('login');
   const [authOpen, setAuthOpen] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
-  const [adminRequests, setAdminRequests] = useState([]);
-  const [adminTracks, setAdminTracks] = useState([]);
+   const [adminTracks, setAdminTracks] = useState([]);
   const [trackForm, setTrackForm] = useState({title:'',artist:'',album:'',genre:'Internacional',audio_url:'',artwork_url:'',rights_holder:'',license_type:'',permission_reference:'',download_allowed:false});
   const [trackMessage, setTrackMessage] = useState('');
   const [permissionReviewed, setPermissionReviewed] = useState({});
   const [isAdmin, setIsAdmin] = useState(false);
-  const [premiumStatus, setPremiumStatus] = useState('');
-  const audioRef = useRef(null);
+   const audioRef = useRef(null);
   useEffect(() => { supabase.auth.getSession().then(({data}) => setSession(data.session)); const {data: listener} = supabase.auth.onAuthStateChange((_event, current) => setSession(current)); return () => listener.subscription.unsubscribe(); }, []);
-  useEffect(() => { let alive = true; async function loadAccount() { if (!session) { setIsAdmin(false); setAdminRequests([]); setPremiumStatus(''); return; } const {data: requests, error} = await supabase.rpc('miusi_k_admin_list_requests'); if (!alive) return; if (!error) { setIsAdmin(true); setAdminRequests(requests || []); const {data: musicRows} = await supabase.from('music_tracks').select('*').order('created_at',{ascending:false}); if (alive) setAdminTracks(musicRows || []); } else setIsAdmin(false); const {data: subs} = await supabase.from('premium_subscriptions').select('status, expires_at').eq('user_id', session.user.id).order('expires_at', {ascending:false}).limit(1); if (!alive) return; if (subs && subs.length && subs[0].status === 'active' && new Date(subs[0].expires_at) > new Date()) setPremiumStatus('Premium activo hasta ' + new Date(subs[0].expires_at).toLocaleDateString('es-CO')); else setPremiumStatus('Sin Premium activo'); } loadAccount(); return () => {alive = false;}; }, [session]);
+  useEffect(() => { let alive = true; async function loadAccount() { if (!session) { setIsAdmin(false); return; } const {error} = await supabase.rpc('miusi_k_admin_list_requests'); if (!alive) return; if (!error) { setIsAdmin(true); const {data: musicRows} = await supabase.from('music_tracks').select('*').order('created_at',{ascending:false}); if (alive) setAdminTracks(musicRows || []); } else setIsAdmin(false); } loadAccount(); return () => {alive = false;}; }, [session]);
   const handleAuth = async (event) => { event.preventDefault(); setAuthMessage('Procesando...'); if (authMode === 'signup') { const {error} = await supabase.auth.signUp({email:email.trim(), password}); setAuthMessage(error ? error.message : 'Cuenta creada. Revisa tu correo para confirmar el registro.'); } else { const {error} = await supabase.auth.signInWithPassword({email:email.trim(), password}); setAuthMessage(error ? error.message : 'Sesión iniciada correctamente.'); if (!error) setAuthOpen(false); } };
-  const requestPremium = async () => { if (!onlineTracks.length) { setAuthMessage('Premium todavía no está disponible: primero debemos publicar un catálogo con canciones autorizadas.'); return; } if (!session) {setAuthOpen(true); setAuthMessage('Inicia sesión para solicitar Premium.'); return;} const {error} = await supabase.rpc('miusi_k_request_premium'); setAuthMessage(error ? error.message : 'Solicitud enviada. El administrador revisará tu solicitud.'); };
-  const addMusicTrack = async (event) => {
+   const addMusicTrack = async (event) => {
     event.preventDefault();
     if (!session || !isAdmin) return;
     const values = {...trackForm, title:trackForm.title.trim(), artist:trackForm.artist.trim(), audio_url:trackForm.audio_url.trim(), rights_holder:trackForm.rights_holder.trim(), license_type:trackForm.license_type.trim(), permission_reference:trackForm.permission_reference.trim(),download_allowed:!!trackForm.download_allowed};
@@ -57,7 +59,7 @@ function App() {
   };
   const reviewMusicTrack = async (track, approve) => {
     if (approve && (!track.permission_reference || !track.rights_holder || !track.license_type)) { setTrackMessage('No se puede publicar: faltan titular, licencia o referencia de autorización.'); return; }
-    if (approve && !permissionReviewed[track.id]) { setTrackMessage(track.download_allowed ? 'Antes de publicar, un adulto responsable debe confirmar por escrito que la autorización cubre streaming, uso comercial/Premium y descarga offline en MIUSI K.' : 'Antes de publicar, un adulto responsable debe revisar la autorización escrita y confirmar que cubre streaming en MIUSI K y el uso comercial/Premium.'); return; }
+    if (approve && !permissionReviewed[track.id]) { setTrackMessage(track.download_allowed ? 'Antes de publicar, un adulto responsable debe confirmar por escrito que la autorización cubre streaming, uso autorizado y descarga offline en MIUSI K.' : 'Antes de publicar, un adulto responsable debe revisar la autorización escrita y confirmar que cubre streaming en MIUSI K y el uso autorizado.'); return; }
     const {error} = await supabase.from('music_tracks').update({status:approve?'approved':'rejected',permission_confirmed:approve,updated_at:new Date().toISOString()}).eq('id',track.id);
     if (error) { setTrackMessage('No se pudo actualizar: '+error.message); return; }
     const {data} = await supabase.from('music_tracks').select('*').order('created_at',{ascending:false});
@@ -66,9 +68,9 @@ function App() {
     const {data: publicRows} = await supabase.from('music_tracks').select('id,title,artist,album,genre,duration_seconds,audio_url,artwork_url,download_allowed').eq('status','approved').eq('permission_confirmed',true).order('created_at',{ascending:false});
     if (publicRows) setOnlineTracks(publicRows.map(row=>({id:row.id,title:row.title,artist:row.artist,album:row.album||'Sencillo',genre:row.genre||'Internacional',duration:row.duration_seconds?formatTime(row.duration_seconds):'—',url:row.audio_url,color:'ocean',artwork:row.artwork_url,downloadAllowed:!!row.download_allowed})));
   };
-  const reviewPremium = async (requestId, approve) => { const {error} = await supabase.rpc('miusi_k_admin_review_request', {p_request_id:requestId, p_approve:approve, p_days:30}); if (error) {setAuthMessage(error.message); return;} const {data} = await supabase.rpc('miusi_k_admin_list_requests'); setAdminRequests(data || []); setAuthMessage(approve ? 'Premium activado por 30 días.' : 'Solicitud rechazada.'); };
-  useEffect(() => { let alive = true; async function loadMusicCatalog() { setCatalogLoading(true); const {data, error} = await supabase.from('music_tracks').select('id,title,artist,album,genre,duration_seconds,audio_url,artwork_url,download_allowed').eq('status','approved').eq('permission_confirmed',true).order('created_at',{ascending:false}); if (!alive) return; if (!error && data) setOnlineTracks(data.map(row => ({id:row.id,title:row.title,artist:row.artist,album:row.album || 'Sencillo',genre:row.genre || 'Internacional',duration:row.duration_seconds ? formatTime(row.duration_seconds) : '—',url:row.audio_url,color:'ocean',artwork:row.artwork_url,downloadAllowed:!!row.download_allowed}))); setCatalogLoading(false); } loadMusicCatalog(); return () => {alive=false;}; }, []);
+   useEffect(() => { let alive = true; async function loadMusicCatalog() { setCatalogLoading(true); const {data, error} = await supabase.from('music_tracks').select('id,title,artist,album,genre,duration_seconds,audio_url,artwork_url,download_allowed').eq('status','approved').eq('permission_confirmed',true).order('created_at',{ascending:false}); if (!alive) return; if (!error && data) setOnlineTracks(data.map(row => ({id:row.id,title:row.title,artist:row.artist,album:row.album || 'Sencillo',genre:row.genre || 'Internacional',duration:row.duration_seconds ? formatTime(row.duration_seconds) : '—',url:row.audio_url,color:'ocean',artwork:row.artwork_url,downloadAllowed:!!row.download_allowed}))); setCatalogLoading(false); } loadMusicCatalog(); return () => {alive=false;}; }, []);
   useEffect(() => { try { localStorage.setItem('miusi_k_favorites', JSON.stringify(liked)); } catch {} }, [liked]);
+  useEffect(() => { let alive = true; readLocalAudio().then(rows => { if (alive) setLocalTracks(rows); }).catch(() => { if (alive) setPlaybackMessage('No se pudo abrir la biblioteca local de este dispositivo.'); }); return () => { alive = false; }; }, []);
 
   const allTracks = [...onlineTracks, ...tracks, ...localTracks];
   const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, onlineTracks, genre]);
@@ -105,7 +107,7 @@ function App() {
     return Math.floor(value / 60) + ':' + String(Math.floor(value % 60)).padStart(2, '0');
   };
   const downloadTrack = async (track) => { if (!track || !track.downloadAllowed || track.preview || !track.url) { setPlaybackMessage('Esta canción no tiene permiso de descarga offline.'); return; } try { setPlaybackMessage('Preparando descarga…'); const response = await fetch(track.url); if (!response.ok) throw new Error('No fue posible obtener el archivo.'); const blob = await response.blob(); if (!blob.type.startsWith('audio/')) throw new Error('El enlace no entregó un archivo de audio descargable.'); const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement('a'); const safeName = (track.title + ' - ' + track.artist).replace(/[\\/:*?\"<>|]+/g,'_').slice(0,120); anchor.href = objectUrl; anchor.download = safeName + (blob.type.includes('mpeg') ? '.mp3' : blob.type.includes('ogg') ? '.ogg' : blob.type.includes('wav') ? '.wav' : '.audio'); document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(objectUrl), 30000); setPlaybackMessage('Descarga iniciada.'); } catch (error) { setPlaybackMessage('No se pudo descargar. El servidor puede bloquear descargas directas o el enlace no ser un archivo de audio compatible.'); } };
-  const upload = (e) => { const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('audio/')); const added = files.map((f,i) => ({ id: Date.now()+i, title: f.name.replace(/\.[^.]+$/, ''), artist: 'Tu dispositivo', album: 'Archivos locales', color: ['ocean','violet','green'][i%3], duration: '—', url: URL.createObjectURL(f) })); setLocalTracks(old => [...old,...added]); if (added[0]) choose(added[0]); e.target.value=''; };
+  const upload = async (e) => { const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('audio/')); e.target.value=''; if (!files.length) { setPlaybackMessage('Selecciona archivos de audio compatibles.'); return; } try { const added = []; for (const [i,file] of files.entries()) { const id = Date.now()+i; await saveLocalAudio(file,id); added.push({id,title:file.name.replace(/\.[^.]+$/, ''),artist:'Tu dispositivo',album:'Archivos locales',genre:'Internacional',color:'ocean',duration:'—',url:URL.createObjectURL(file)}); } setLocalTracks(old => [...old,...added]); if (added[0]) choose(added[0]); setPlaybackMessage(files.length+' archivo(s) guardado(s) en la biblioteca de este dispositivo.'); } catch (error) { setPlaybackMessage('No se pudieron guardar los archivos. Revisa el espacio disponible del dispositivo e inténtalo de nuevo.'); } };
   const toggleLike = (id) => setLiked(old => old.includes(id) ? old.filter(x=>x!==id) : [...old,id]);
   const playNext = (direction) => { if (!allTracks.length) { setPlaying(false); return; } const i = allTracks.findIndex(t=>t.id===active.id); choose(allTracks[(i+direction+allTracks.length)%allTracks.length]); };
   return <div className="app-shell">
@@ -130,7 +132,7 @@ function App() {
 
         </section>
         <section className="section two-cards"><div className="info-card upload-card"><div className="card-icon"><Upload/></div><div><span className="eyebrow">TU COLECCIÓN</span><h3>Tu música también cuenta.</h3><p>Agrega archivos de audio de tu dispositivo y escúchalos aquí.</p><button className="outline-btn" onClick={()=>document.getElementById('audio-upload').click()}>Agregar música</button></div></div></section>
-        {isAdmin && <section className="section admin-panel"><span className="eyebrow">ADMINISTRACIÓN</span><h2>Administración de MIUSI K</h2>{adminRequests.length ? adminRequests.map(req => <div className="admin-request" key={req.request_id}><div><b>{req.email}</b><small>{new Date(req.requested_at).toLocaleString('es-CO')} · {req.status}</small></div>{req.status === 'pending' && <div className="admin-actions"><button onClick={() => reviewPremium(req.request_id, true)}>Aprobar 30 días</button><button onClick={() => reviewPremium(req.request_id, false)}>Rechazar</button></div>}</div>) : <p className="muted">No hay solicitudes todavía.</p>}
+        {isAdmin && <section className="section admin-panel"><span className="eyebrow">ADMINISTRACIÓN</span><h2>Administración de MIUSI K</h2>
           <div className="admin-music"><h2>Catálogo musical</h2><p className="muted">Registra audio alojado en una fuente que permita expresamente reproducirlo en MIUSI K. La URL por sí sola no concede derechos.</p>
             <form className="music-admin-form" onSubmit={addMusicTrack}>
               <input required placeholder="Nombre de la canción" value={trackForm.title} onChange={e=>setTrackForm({...trackForm,title:e.target.value})}/>
@@ -142,12 +144,12 @@ function App() {
               <input required placeholder="Titular de los derechos" value={trackForm.rights_holder} onChange={e=>setTrackForm({...trackForm,rights_holder:e.target.value})}/>
               <input required placeholder="Licencia o permiso concedido" value={trackForm.license_type} onChange={e=>setTrackForm({...trackForm,license_type:e.target.value})}/>
               <input required placeholder="Referencia o enlace a la autorización" value={trackForm.permission_reference} onChange={e=>setTrackForm({...trackForm,permission_reference:e.target.value})}/>
-              <label className="permission-check download-permission"><input type="checkbox" checked={!!trackForm.download_allowed} onChange={e=>setTrackForm({...trackForm,download_allowed:e.target.checked})}/> La autorización también permite que los usuarios descarguen y conserven esta canción para escucharla sin internet.</label>
+              <label className="permission-check download-permission"><input type="checkbox" checked={!!trackForm.download_allowed} onChange={e=>setTrackForm({...trackForm,download_allowed:e.target.checked})}/> La autorización también permite descargar esta canción para escucharla sin internet.</label>
               <button className="outline-btn" type="submit">Registrar canción pendiente</button>
             </form>
             {trackMessage && <p className="auth-message">{trackMessage}</p>}
             <h3>Canciones registradas ({adminTracks.length})</h3>
-            {adminTracks.map(track=><div className="admin-request" key={track.id}><div><b>{track.title} · {track.artist}</b><small>{track.genre} · {track.status} · Titular: {track.rights_holder}</small></div><div className="admin-actions">{track.status==='pending' && <><label className="permission-check"><input type="checkbox" checked={!!permissionReviewed[track.id]} onChange={e=>setPermissionReviewed(old=>({...old,[track.id]:e.target.checked}))}/> {track.download_allowed ? 'Un adulto responsable revisó la autorización escrita y confirmó que permite streaming, uso comercial/Premium y descargas offline en MIUSI K.' : 'Un adulto responsable revisó la autorización escrita y confirmó que permite streaming en MIUSI K y uso comercial/Premium.'}</label><button onClick={()=>reviewMusicTrack(track,true)}>Aprobar y publicar</button><button onClick={()=>reviewMusicTrack(track,false)}>Rechazar</button></>}</div></div>)}
+            {adminTracks.map(track=><div className="admin-request" key={track.id}><div><b>{track.title} · {track.artist}</b><small>{track.genre} · {track.status} · Titular: {track.rights_holder}</small></div><div className="admin-actions">{track.status==='pending' && <><label className="permission-check"><input type="checkbox" checked={!!permissionReviewed[track.id]} onChange={e=>setPermissionReviewed(old=>({...old,[track.id]:e.target.checked}))}/> {track.download_allowed ? 'Un adulto responsable revisó la autorización escrita y confirmó que permite reproducción y descargas offline en MIUSI K.' : 'Un adulto responsable revisó la autorización escrita y confirmó que permite streaming en MIUSI K y uso autorizado.'}</label><button onClick={()=>reviewMusicTrack(track,true)}>Aprobar y publicar</button><button onClick={()=>reviewMusicTrack(track,false)}>Rechazar</button></>}</div></div>)}
           </div>
         </section>}
         <footer>© 2026 MIUSI K · Proyecto musical independiente</footer>
