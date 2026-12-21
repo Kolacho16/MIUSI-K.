@@ -6,8 +6,8 @@ import './style.css';
 const supabase = createClient('https://kablwbdscgrlcqmbtxfh.supabase.co', 'sb_publishable_qxkN07FR4vnmppgsXMdapw_aUMH5Kf4');
 
 const tracks = [
-  { id: 1, title: 'EL TITI', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'sunset', duration: '3:02', youtubeId: 'f7CGykdr44I' },
-  { id: 2, title: 'MODITA ANTIGUA', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'ocean', duration: '3:18', youtubeId: 'W069xaYzf2o', genre: 'Urbano' },
+  { id: 1, title: 'EL TITI', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'sunset', duration: '3:02', youtubeId: 'f7CGykdr44I', genre: 'Urbano' },
+  { id: 2, title: 'MODITA ANTIGUA', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'ocean', duration: '3:18', youtubeId: 'W069xaYzf2o', genre: 'Urbano' , genre: 'Urbano' },
   { id: 3, title: 'HAY AMORES', artist: 'Silvestre Dangond', album: 'Vallenato 2026', color: 'violet', duration: '—', youtubeId: 'WAD3jFlRLsU', genre: 'Vallenato' },
   { id: 4, title: 'EL RITMO QUE NOS UNE', artist: 'Ryan Castro, SOG & Selección Colombia', album: 'Urbano colombiano', color: 'green', duration: '—', youtubeId: '6Y1dtxb-2lE', genre: 'Urbano' }
 ];
