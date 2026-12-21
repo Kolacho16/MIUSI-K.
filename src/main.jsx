@@ -88,12 +88,12 @@ function App() {
     return () => { alive = false; controller.abort(); };
   }, [query]);
   const allTracks = [...onlineTracks, ...tracks, ...localTracks, ...searchTracks];
-  const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, onlineTracks, genre]);
+  const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, onlineTracks, searchTracks, genre]);
   const choose = (track) => {
     setActive(track);
     setCurrentTime(0);
     setDuration(0);
-    setPlaybackMessage('');
+    setPlaybackMessage(track.preview ? 'Vista previa de aproximadamente 30 segundos. La canción completa requiere un servicio con licencia de streaming.' : '');
     if (audioRef.current) audioRef.current.pause();
     if (track.url && audioRef.current) {
       audioRef.current.src = track.url;
