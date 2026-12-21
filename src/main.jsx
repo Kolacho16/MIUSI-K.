@@ -5,19 +5,20 @@ import { Search, Home, Library, Heart, Play, Pause, SkipBack, SkipForward, Volum
 import './style.css';
 const supabase = createClient('https://kablwbdscgrlcqmbtxfh.supabase.co', 'sb_publishable_qxkN07FR4vnmppgsXMdapw_aUMH5Kf4');
 
-const tracks = [
-  { id: 1, title: 'EL TITI', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'sunset', duration: '3:02', youtubeId: 'f7CGykdr44I', genre: 'Urbano' },
-  { id: 2, title: 'MODITA ANTIGUA', artist: 'Ryan Castro & SOG', album: 'Tendencias Colombia', color: 'ocean', duration: '3:18', youtubeId: 'W069xaYzf2o', genre: 'Urbano' , genre: 'Urbano' },
-  { id: 3, title: 'HAY AMORES', artist: 'Silvestre Dangond', album: 'Vallenato 2026', color: 'violet', duration: '—', youtubeId: 'WAD3jFlRLsU', genre: 'Vallenato' },
-  { id: 4, title: 'EL RITMO QUE NOS UNE', artist: 'Ryan Castro, SOG & Selección Colombia', album: 'Urbano colombiano', color: 'green', duration: '—', youtubeId: '6Y1dtxb-2lE', genre: 'Urbano' }
-];
+// El catálogo comienza vacío: solo se publicarán pistas con autorización y una URL de audio válida.
+const tracks = [];
+const genres = ['Todos','Popular','Vallenato','Salsa','Merengue','Reguetón','Urbano','Cumbia','Llanera','Carranga','Champeta','Internacional'];
+const emptyTrack = { id: 'miusi-empty', title: 'MIUSI K', artist: 'Selecciona una canción', album: 'Tu espacio musical', color: 'green', duration: '—', genre: 'Todos' };
 
 function App() {
-  const [active, setActive] = useState(tracks[0]);
+  const [active, setActive] = useState(emptyTrack);
   const [playing, setPlaying] = useState(false);
   const [tab, setTab] = useState('Inicio');
   const [query, setQuery] = useState('');
   const [genre, setGenre] = useState('Todos');
+  const [playbackMessage, setPlaybackMessage] = useState('El catálogo en línea se habilitará con canciones autorizadas.');
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const [liked, setLiked] = useState([]);
   const [localTracks, setLocalTracks] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -38,11 +39,41 @@ function App() {
   const reviewPremium = async (requestId, approve) => { const {error} = await supabase.rpc('miusi_k_admin_review_request', {p_request_id:requestId, p_approve:approve, p_days:30}); if (error) {setAuthMessage(error.message); return;} const {data} = await supabase.rpc('miusi_k_admin_list_requests'); setAdminRequests(data || []); setAuthMessage(approve ? 'Premium activado por 30 días.' : 'Solicitud rechazada.'); };
   const allTracks = [...tracks, ...localTracks];
   const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, genre]);
-  const choose = (track) => { setActive(track); if (track.youtubeId) { if (audioRef.current) audioRef.current.pause(); setPlaying(true); } else if (track.url && audioRef.current) { audioRef.current.src = track.url; audioRef.current.play().catch(() => setPlaying(false)); } else setPlaying(false); };
-  const toggle = () => { if (active.youtubeId) { setAuthMessage('Usa los controles del reproductor de YouTube para reproducir o pausar.'); return; } if (active.url && audioRef.current) { if (playing) audioRef.current.pause(); else audioRef.current.play().catch(() => {}); } setPlaying(!playing); };
+  const choose = (track) => {
+    setActive(track);
+    setCurrentTime(0);
+    setDuration(0);
+    setPlaybackMessage('');
+    if (audioRef.current) audioRef.current.pause();
+    if (track.url && audioRef.current) {
+      audioRef.current.src = track.url;
+      audioRef.current.play().catch(() => { setPlaying(false); setPlaybackMessage('No se pudo reproducir este archivo de audio.'); });
+    } else {
+      setPlaying(false);
+      setPlaybackMessage('Esta pista aún no tiene un audio autorizado disponible.');
+    }
+  };
+  const toggle = () => {
+    if (!active.url || !audioRef.current) {
+      setPlaybackMessage('Todavía no hay audio autorizado para esta pista. Las canciones propias se pueden agregar desde «Agregar música».');
+      return;
+    }
+    if (playing) audioRef.current.pause();
+    else audioRef.current.play().catch(() => setPlaybackMessage('No se pudo iniciar la reproducción.'));
+  };
+  const seek = (value) => {
+    if (audioRef.current && Number.isFinite(audioRef.current.duration)) {
+      audioRef.current.currentTime = Number(value);
+      setCurrentTime(Number(value));
+    }
+  };
+  const formatTime = (value) => {
+    if (!Number.isFinite(value)) return '0:00';
+    return Math.floor(value / 60) + ':' + String(Math.floor(value % 60)).padStart(2, '0');
+  };
   const upload = (e) => { const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('audio/')); const added = files.map((f,i) => ({ id: Date.now()+i, title: f.name.replace(/\.[^.]+$/, ''), artist: 'Tu dispositivo', album: 'Archivos locales', color: ['ocean','violet','green'][i%3], duration: '—', url: URL.createObjectURL(f) })); setLocalTracks(old => [...old,...added]); if (added[0]) choose(added[0]); e.target.value=''; };
   const toggleLike = (id) => setLiked(old => old.includes(id) ? old.filter(x=>x!==id) : [...old,id]);
-  const playNext = (direction) => { const i = allTracks.findIndex(t=>t.id===active.id); choose(allTracks[(i+direction+allTracks.length)%allTracks.length]); };
+  const playNext = (direction) => { if (!allTracks.length) { setPlaying(false); return; } const i = allTracks.findIndex(t=>t.id===active.id); choose(allTracks[(i+direction+allTracks.length)%allTracks.length]); };
   return <div className="app-shell">
     <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
       <div className="brand"><span className="brand-mark"><Music2 size={22}/></span><span>MIUSI <b>K</b></span><button className="mobile-close" onClick={()=>setMenuOpen(false)}><X/></button></div>
@@ -58,18 +89,18 @@ function App() {
       <div className="content">
         <section className="welcome"><div><span className="eyebrow">TU MÚSICA, TU ESPACIO</span><h1>Que suene lo que<br/><em>te mueve.</em></h1><p>Descubre nuevos sonidos y disfruta tu música a tu manera.</p><button className="primary-btn" onClick={()=>choose(tracks[0])}><Play size={17} fill="currentColor"/> Explorar música</button></div><div className="hero-art"><div className="disc"><div className="disc-center"><Music2 size={34}/></div></div><span className="orbit orbit-one"/><span className="orbit orbit-two"/><span className="floating-note">♫</span></div></section>
         <section className="section"><div className="section-heading"><div><span className="eyebrow">SELECCIÓN MIUSI K</span><h2>{query ? 'Resultados' : tab==='Favoritos'?'Tus favoritos':'Para descubrir'}</h2></div><span className="muted">{filtered.length} canciones</span></div>
-          <div className="genre-filters">{['Todos','Urbano','Vallenato'].map(g=><button key={g} className={genre===g?'genre-chip selected':'genre-chip'} onClick={()=>setGenre(g)}>{g}</button>)}</div><div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button><span className="duration">{t.duration}</span></div>)}
-            {!filtered.length&&<div className="empty">No encontramos canciones con ese nombre.</div>}
+          <div className="genre-filters">{genres.map(g=><button key={g} className={genre===g?'genre-chip selected':'genre-chip'} onClick={()=>setGenre(g)}>{g}</button>)}</div><div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button><span className="duration">{t.duration}</span></div>)}
+            {!filtered.length&&<div className="empty">{query ? 'No encontramos canciones con ese nombre.' : 'Estamos preparando el catálogo. Aquí aparecerán canciones de artistas que autoricen su reproducción.'}</div>}
           </div>
-          {active.youtubeId && <div className="section video-player"><div className="section-heading"><div><span className="eyebrow">REPRODUCCIÓN EN LÍNEA</span><h2>{active.title}</h2><p className="muted">{active.artist} · Reproductor oficial de YouTube</p></div></div><div style={{position:'relative',width:'100%',paddingTop:'56.25%',borderRadius:16,overflow:'hidden',background:'#000'}}><iframe title={active.title} src={`https://www.youtube-nocookie.com/embed/${active.youtubeId}?autoplay=1&rel=0`} allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen style={{position:'absolute',inset:0,width:'100%',height:'100%',border:0}} /></div><p className="muted">La reproducción usa el reproductor oficial y sus controles. La disponibilidad depende de YouTube y del titular del video.</p></div>}
+
         </section>
         <section className="section two-cards"><div className="info-card upload-card"><div className="card-icon"><Upload/></div><div><span className="eyebrow">TU COLECCIÓN</span><h3>Tu música también cuenta.</h3><p>Agrega archivos de audio de tu dispositivo y escúchalos aquí.</p><button className="outline-btn" onClick={()=>document.getElementById('audio-upload').click()}>Agregar música</button></div></div><div className="info-card premium-card" id="premium"><div className="card-icon"><Crown/></div><div><span className="eyebrow">MIUSI K PREMIUM</span><h3>Más música. Más libertad.</h3><p>Acceso Premium por 30 días, sujeto a aprobación manual.</p><strong>$10.000 <small>COP / 30 días</small></strong><button className="outline-btn light" onClick={requestPremium}>Solicitar Premium</button>{premiumStatus && <p className="premium-status">{premiumStatus}</p>}{authMessage && <p className="premium-status">{authMessage}</p>}</div></div></section>
         {isAdmin && <section className="section admin-panel"><span className="eyebrow">ADMINISTRACIÓN</span><h2>Solicitudes Premium</h2>{adminRequests.length ? adminRequests.map(req => <div className="admin-request" key={req.request_id}><div><b>{req.email}</b><small>{new Date(req.requested_at).toLocaleString('es-CO')} · {req.status}</small></div>{req.status === 'pending' && <div className="admin-actions"><button onClick={() => reviewPremium(req.request_id, true)}>Aprobar 30 días</button><button onClick={() => reviewPremium(req.request_id, false)}>Rechazar</button></div>}</div>) : <p className="muted">No hay solicitudes todavía.</p>}</section>}
         <footer>© 2026 MIUSI K · Proyecto musical independiente</footer>
       </div>
     </main>
-    <div className="player"><div className="now-playing"><div className={'mini-cover '+active.color}><Music2 size={20}/></div><div><b>{active.title}</b><small>{active.artist}</small></div><button className={liked.includes(active.id)?'like liked':'like'} onClick={()=>toggleLike(active.id)}><Heart size={16} fill={liked.includes(active.id)?'currentColor':'none'}/></button></div><div className="player-controls"><div className="control-buttons"><button onClick={()=>playNext(-1)}><SkipBack size={19} fill="currentColor"/></button><button className="play-button" onClick={toggle}>{playing?<Pause size={18} fill="currentColor"/>:<Play size={18} fill="currentColor"/>}</button><button onClick={()=>playNext(1)}><SkipForward size={19} fill="currentColor"/></button></div><div className="progress"><span>0:00</span><div className="progress-line"><i/></div><span>{active.duration}</span></div></div><div className="volume"><Volume2 size={18}/><div className="volume-line"/></div></div>
-    <input id="audio-upload" type="file" accept="audio/*" multiple hidden onChange={upload}/><audio ref={audioRef} onEnded={()=>playNext(1)} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)}/>
+    <div className="player"><div className="now-playing"><div className={'mini-cover '+active.color}><Music2 size={20}/></div><div><b>{active.title}</b><small>{active.artist}</small></div><button className={liked.includes(active.id)?'like liked':'like'} onClick={()=>toggleLike(active.id)}><Heart size={16} fill={liked.includes(active.id)?'currentColor':'none'}/></button></div><div className="player-controls"><div className="control-buttons"><button onClick={()=>playNext(-1)}><SkipBack size={19} fill="currentColor"/></button><button className="play-button" onClick={toggle}>{playing?<Pause size={18} fill="currentColor"/>:<Play size={18} fill="currentColor"/>}</button><button onClick={()=>playNext(1)}><SkipForward size={19} fill="currentColor"/></button></div><div className="progress"><span>{formatTime(currentTime)}</span><input aria-label="Progreso de reproducción" type="range" min="0" max={duration || 0} step="0.1" value={Math.min(currentTime, duration || 0)} onChange={e=>seek(e.target.value)} disabled={!duration} /><span>{duration ? formatTime(duration) : '0:00'}</span></div></div><div className="volume"><Volume2 size={18}/><div className="volume-line"/></div></div>
+    <input id="audio-upload" type="file" accept="audio/*" multiple hidden onChange={upload}/><audio ref={audioRef} onLoadedMetadata={e=>setDuration(e.currentTarget.duration || 0)} onTimeUpdate={e=>setCurrentTime(e.currentTarget.currentTime || 0)} onEnded={()=>playNext(1)} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)}/>{playbackMessage && <div className="playback-notice" role="status">{playbackMessage}</div>}
   </div>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
