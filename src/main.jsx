@@ -1,0 +1,55 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Search, Home, Library, Heart, Play, Pause, SkipBack, SkipForward, Volume2, Plus, Crown, Music2, Upload, Menu, X } from 'lucide-react';
+import './style.css';
+
+const tracks = [
+  { id: 1, title: 'Luz de la mañana', artist: 'MIUSI K Sessions', album: 'Sonidos para empezar', color: 'sunset', duration: '3:24' },
+  { id: 2, title: 'Ruta tranquila', artist: 'Artistas independientes', album: 'Rutas', color: 'ocean', duration: '4:02' },
+  { id: 3, title: 'Noche encendida', artist: 'MIUSI K Sessions', album: 'Después del ruido', color: 'violet', duration: '2:58' },
+  { id: 4, title: 'Aire nuevo', artist: 'Artistas independientes', album: 'Sonidos para empezar', color: 'green', duration: '3:41' }
+];
+
+function App() {
+  const [active, setActive] = useState(tracks[0]);
+  const [playing, setPlaying] = useState(false);
+  const [tab, setTab] = useState('Inicio');
+  const [query, setQuery] = useState('');
+  const [liked, setLiked] = useState([]);
+  const [localTracks, setLocalTracks] = useState([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const audioRef = useRef(null);
+  const allTracks = [...tracks, ...localTracks];
+  const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase())), [query, localTracks]);
+  const choose = (track) => { setActive(track); setPlaying(true); if (track.url && audioRef.current) { audioRef.current.src = track.url; audioRef.current.play().catch(() => setPlaying(false)); } else setPlaying(false); };
+  const toggle = () => { if (active.url && audioRef.current) { if (playing) audioRef.current.pause(); else audioRef.current.play().catch(() => {}); } setPlaying(!playing); };
+  const upload = (e) => { const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('audio/')); const added = files.map((f,i) => ({ id: Date.now()+i, title: f.name.replace(/\.[^.]+$/, ''), artist: 'Tu dispositivo', album: 'Archivos locales', color: ['ocean','violet','green'][i%3], duration: '—', url: URL.createObjectURL(f) })); setLocalTracks(old => [...old,...added]); if (added[0]) choose(added[0]); e.target.value=''; };
+  const toggleLike = (id) => setLiked(old => old.includes(id) ? old.filter(x=>x!==id) : [...old,id]);
+  const playNext = (direction) => { const i = allTracks.findIndex(t=>t.id===active.id); choose(allTracks[(i+direction+allTracks.length)%allTracks.length]); };
+  return <div className="app-shell">
+    <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
+      <div className="brand"><span className="brand-mark"><Music2 size={22}/></span><span>MIUSI <b>K</b></span><button className="mobile-close" onClick={()=>setMenuOpen(false)}><X/></button></div>
+      <nav><button className={tab==='Inicio'?'nav-item selected':'nav-item'} onClick={()=>{setTab('Inicio');setMenuOpen(false)}}><Home/>Inicio</button><button className={tab==='Buscar'?'nav-item selected':'nav-item'} onClick={()=>{setTab('Buscar');setMenuOpen(false)}}><Search/>Buscar</button><button className={tab==='Tu biblioteca'?'nav-item selected':'nav-item'} onClick={()=>{setTab('Tu biblioteca');setMenuOpen(false)}}><Library/>Tu biblioteca</button></nav>
+      <div className="side-divider"/><div className="library-head"><span>TU COLECCIÓN</span><button title="Agregar archivos" onClick={()=>document.getElementById('audio-upload').click()}><Plus size={19}/></button></div>
+      <button className="playlist-link" onClick={()=>setTab('Favoritos')}><span className="liked-icon"><Heart size={17} fill="currentColor"/></span><span><b>Tus favoritos</b><small>{liked.length} canciones</small></span></button>
+      <button className="playlist-link" onClick={()=>setTab('Tu biblioteca')}><span className="playlist-icon"><Music2 size={17}/></span><span><b>Archivos locales</b><small>{localTracks.length} canciones</small></span></button>
+      <div className="side-bottom"><div className="premium-mini"><Crown size={20}/><b>MIUSI K Premium</b><p>Escucha sin límites y apoya el proyecto.</p><button onClick={()=>document.getElementById('premium').scrollIntoView({behavior:'smooth'})}>Conocer Premium</button></div><small className="legal-note">Música independiente y archivos propios.</small></div>
+    </aside>
+    <main className="main-area">
+      <header className="topbar"><button className="mobile-menu" onClick={()=>setMenuOpen(true)}><Menu/></button><div className="history"><button aria-label="Atrás">‹</button><button aria-label="Adelante">›</button></div><label className="searchbox"><Search size={19}/><input value={query} onChange={e=>{setQuery(e.target.value);setTab('Buscar')}} placeholder="¿Qué quieres escuchar?"/></label><button className="premium-top" onClick={()=>document.getElementById('premium').scrollIntoView({behavior:'smooth'})}><Crown size={16}/> Premium</button><button className="avatar">K</button></header>
+      <div className="content">
+        <section className="welcome"><div><span className="eyebrow">TU MÚSICA, TU ESPACIO</span><h1>Que suene lo que<br/><em>te mueve.</em></h1><p>Descubre nuevos sonidos y disfruta tu música a tu manera.</p><button className="primary-btn" onClick={()=>choose(tracks[0])}><Play size={17} fill="currentColor"/> Explorar música</button></div><div className="hero-art"><div className="disc"><div className="disc-center"><Music2 size={34}/></div></div><span className="orbit orbit-one"/><span className="orbit orbit-two"/><span className="floating-note">♫</span></div></section>
+        <section className="section"><div className="section-heading"><div><span className="eyebrow">SELECCIÓN MIUSI K</span><h2>{query ? 'Resultados' : tab==='Favoritos'?'Tus favoritos':'Para descubrir'}</h2></div><span className="muted">{filtered.length} canciones</span></div>
+          <div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button><span className="duration">{t.duration}</span></div>)}
+            {!filtered.length&&<div className="empty">No encontramos canciones con ese nombre.</div>}
+          </div>
+        </section>
+        <section className="section two-cards"><div className="info-card upload-card"><div className="card-icon"><Upload/></div><div><span className="eyebrow">TU COLECCIÓN</span><h3>Tu música también cuenta.</h3><p>Agrega archivos de audio de tu dispositivo y escúchalos aquí.</p><button className="outline-btn" onClick={()=>document.getElementById('audio-upload').click()}>Agregar música</button></div></div><div className="info-card premium-card" id="premium"><div className="card-icon"><Crown/></div><div><span className="eyebrow">MIUSI K PREMIUM</span><h3>Más música. Más libertad.</h3><p>Acceso Premium por 30 días, sujeto a aprobación manual.</p><strong>$10.000 <small>COP / 30 días</small></strong><button className="outline-btn light" onClick={()=>alert('La solicitud Premium estará disponible cuando se configure el acceso de usuarios.')}>Ver Premium</button></div></div></section>
+        <footer>© 2026 MIUSI K · Proyecto musical independiente</footer>
+      </div>
+    </main>
+    <div className="player"><div className="now-playing"><div className={'mini-cover '+active.color}><Music2 size={20}/></div><div><b>{active.title}</b><small>{active.artist}</small></div><button className={liked.includes(active.id)?'like liked':'like'} onClick={()=>toggleLike(active.id)}><Heart size={16} fill={liked.includes(active.id)?'currentColor':'none'}/></button></div><div className="player-controls"><div className="control-buttons"><button onClick={()=>playNext(-1)}><SkipBack size={19} fill="currentColor"/></button><button className="play-button" onClick={toggle}>{playing?<Pause size={18} fill="currentColor"/>:<Play size={18} fill="currentColor"/>}</button><button onClick={()=>playNext(1)}><SkipForward size={19} fill="currentColor"/></button></div><div className="progress"><span>0:00</span><div className="progress-line"><i/></div><span>{active.duration}</span></div></div><div className="volume"><Volume2 size={18}/><div className="volume-line"/></div></div>
+    <input id="audio-upload" type="file" accept="audio/*" multiple hidden onChange={upload}/><audio ref={audioRef} onEnded={()=>playNext(1)} onPlay={()=>setPlaying(true)} onPause={()=>setPlaying(false)}/>
+  </div>;
+}
+createRoot(document.getElementById('root')).render(<App/>);
