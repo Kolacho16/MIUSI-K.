@@ -19,9 +19,12 @@ function App() {
   const [playbackMessage, setPlaybackMessage] = useState('El catálogo en línea se habilitará con canciones autorizadas.');
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [liked, setLiked] = useState([]);
+  const [liked, setLiked] = useState(() => { try { return JSON.parse(localStorage.getItem('miusi_k_favorites') || '[]'); } catch { return []; } });
   const [localTracks, setLocalTracks] = useState([]);
   const [onlineTracks, setOnlineTracks] = useState([]);
+  const [searchTracks, setSearchTracks] = useState([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [session, setSession] = useState(null);
@@ -68,7 +71,23 @@ function App() {
   };
   const reviewPremium = async (requestId, approve) => { const {error} = await supabase.rpc('miusi_k_admin_review_request', {p_request_id:requestId, p_approve:approve, p_days:30}); if (error) {setAuthMessage(error.message); return;} const {data} = await supabase.rpc('miusi_k_admin_list_requests'); setAdminRequests(data || []); setAuthMessage(approve ? 'Premium activado por 30 días.' : 'Solicitud rechazada.'); };
   useEffect(() => { let alive = true; async function loadMusicCatalog() { setCatalogLoading(true); const {data, error} = await supabase.from('music_tracks').select('id,title,artist,album,genre,duration_seconds,audio_url,artwork_url').eq('status','approved').eq('permission_confirmed',true).order('created_at',{ascending:false}); if (!alive) return; if (!error && data) setOnlineTracks(data.map(row => ({id:row.id,title:row.title,artist:row.artist,album:row.album || 'Sencillo',genre:row.genre || 'Internacional',duration:row.duration_seconds ? formatTime(row.duration_seconds) : '—',url:row.audio_url,color:'ocean',artwork:row.artwork_url}))); setCatalogLoading(false); } loadMusicCatalog(); return () => {alive=false;}; }, []);
-  const allTracks = [...onlineTracks, ...tracks, ...localTracks];
+  useEffect(() => { try { localStorage.setItem('miusi_k_favorites', JSON.stringify(liked)); } catch {} }, [liked]);
+  useEffect(() => {
+    let alive = true;
+    const term = query.trim();
+    if (term.length < 2) { setSearchTracks([]); setSearchError(''); setSearchLoading(false); return () => { alive = false; }; }
+    setSearchLoading(true); setSearchError('');
+    const controller = new AbortController();
+    const url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(term) + '&country=CO&media=music&entity=song&limit=30';
+    fetch(url, {signal: controller.signal}).then(response => { if (!response.ok) throw new Error('No fue posible consultar el catálogo externo.'); return response.json(); }).then(data => {
+      if (!alive) return;
+      const rows = (data.results || []).filter(row => row.previewUrl).map(row => ({id:'apple-'+row.trackId,title:row.trackName,artist:row.artistName,album:row.collectionName || 'Sencillo',genre:row.primaryGenreName || 'Internacional',duration:row.trackTimeMillis ? formatTime(row.trackTimeMillis/1000) : '0:30',url:row.previewUrl,color:'ocean',artwork:row.artworkUrl100,preview:true,storeUrl:row.trackViewUrl}));
+      setSearchTracks(rows);
+      if (!rows.length) setSearchError('No encontramos resultados con vista previa disponible.');
+    }).catch(error => { if (alive && error.name !== 'AbortError') { setSearchTracks([]); setSearchError('No se pudo consultar el buscador externo en este momento.'); } }).finally(() => { if (alive) setSearchLoading(false); });
+    return () => { alive = false; controller.abort(); };
+  }, [query]);
+  const allTracks = [...onlineTracks, ...tracks, ...localTracks, ...searchTracks];
   const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, onlineTracks, genre]);
   const choose = (track) => {
     setActive(track);
@@ -120,8 +139,9 @@ function App() {
       <div className="content">
         <section className="welcome"><div><span className="eyebrow">TU MÚSICA, TU ESPACIO</span><h1>Que suene lo que<br/><em>te mueve.</em></h1><p>Descubre nuevos sonidos y disfruta tu música a tu manera.</p><button className="primary-btn" onClick={()=>{if(allTracks.length) choose(allTracks[0]); else setPlaybackMessage('El catálogo en línea está conectado; cuando haya canciones autorizadas aparecerán aquí.');}}><Play size={17} fill="currentColor"/> Explorar música</button></div><div className="hero-art"><div className="disc"><div className="disc-center"><Music2 size={34}/></div></div><span className="orbit orbit-one"/><span className="orbit orbit-two"/><span className="floating-note">♫</span></div></section>
         <section className="section"><div className="section-heading"><div><span className="eyebrow">SELECCIÓN MIUSI K</span><h2>{query ? 'Resultados' : tab==='Favoritos'?'Tus favoritos':'Para descubrir'}</h2></div><span className="muted">{filtered.length} canciones</span></div>
-          <div className="genre-filters">{genres.map(g=><button key={g} className={genre===g?'genre-chip selected':'genre-chip'} onClick={()=>setGenre(g)}>{g}</button>)}</div><div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button><span className="duration">{t.duration}</span></div>)}
-            {!filtered.length&&<div className="empty">{query ? 'No encontramos canciones con ese nombre.' : (catalogLoading ? 'Cargando catálogo musical…' : 'Todavía no hay canciones en línea. Puedes agregar archivos de audio propios mientras tanto.')}</div>}
+          <div className="genre-filters">{genres.map(g=><button key={g} className={genre===g?'genre-chip selected':'genre-chip'} onClick={()=>setGenre(g)}>{g}</button>)}</div><div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}{t.preview?' · Vista previa':''}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button><span className="duration">{t.duration}</span></div>)}
+            {!filtered.length&&<div className="empty">{query ? (searchLoading ? 'Buscando canciones…' : searchError || 'No encontramos canciones con ese nombre.') : (catalogLoading ? 'Cargando catálogo musical…' : 'Todavía no hay canciones autorizadas en línea. Puedes agregar archivos de audio propios mientras tanto.')}</div>}
+            {query.trim().length >= 2 && searchTracks.length > 0 && <p className="muted" style={{padding:'10px 4px'}}>Resultados de iTunes. El botón ▶ reproduce una vista previa de aproximadamente 30 segundos, no la canción completa.</p>}
           </div>
 
         </section>
