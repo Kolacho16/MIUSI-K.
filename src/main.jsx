@@ -11,7 +11,7 @@ const tracks = [];
 // Catálogo abierto de Wikimedia Commons: solo pistas con licencias comerciales compatibles
 // (CC0, CC BY y CC BY-SA); se excluyen licencias NC/ND y archivos pendientes de revisión.
 function cleanCommonsText(value = '') {
-  return String(value).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();
+  return String(value).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 }
 async function searchCommonsMusic(term = 'music') {
   const params = new URLSearchParams({
@@ -29,15 +29,15 @@ async function searchCommonsMusic(term = 'music') {
     const license = cleanCommonsText(meta.LicenseShortName?.value || '');
     const licenseUrl = meta.LicenseUrl?.value || '';
     const categories = (page.categories || []).map(item => item.title || '');
-    const allowedLicense = /CC0|CC BY(?:-SA)?\\s?[34](?:\\.|$)/i.test(license) &&
-      !/NC|ND/i.test(license) && /(creativecommons.org\\/(licenses\\/by|publicdomain\\/zero))/i.test(licenseUrl);
-    const isAudio = /\\.(ogg|oga|mp3|wav|flac|opus)$/i.test(info?.url || '');
+    const allowedLicense = /CC0|CC BY(?:-SA)?\s?[34](?:\.|$)/i.test(license) &&
+      !/NC|ND/i.test(license) && /(creativecommons.org\/(licenses\/by|publicdomain\/zero))/i.test(licenseUrl);
+    const isAudio = /\.(ogg|oga|mp3|wav|flac|opus)$/i.test(info?.url || '');
     const isMusic = categories.some(name => /music|musical/i.test(name)) || /music|música|salsa|vallenato|jazz|classical|rock|pop|ambient/i.test(term);
     const needsReview = categories.some(name => /license review needed|deletion|no permission/i.test(name));
     if (!info?.url || !allowedLicense || !isAudio || !isMusic || needsReview) return [];
     const artist = cleanCommonsText(meta.Artist?.value || meta.Credit?.value || 'Artista independiente');
     const description = cleanCommonsText(meta.ImageDescription?.value || '');
-    const title = cleanCommonsText(page.title.replace(/^File:/, '').replace(/\\.(ogg|oga|mp3|wav|flac|opus)$/i, ''));
+    const title = cleanCommonsText(page.title.replace(/^File:/, '').replace(/\.(ogg|oga|mp3|wav|flac|opus)$/i, ''));
     return [{
       id: 'commons-' + page.pageid, title, artist: artist.slice(0, 180),
       album: 'Música libre · Wikimedia Commons', genre: term === 'music' ? 'Internacional' : term,
