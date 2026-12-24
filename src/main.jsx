@@ -7,6 +7,46 @@ const supabase = createClient('https://kablwbdscgrlcqmbtxfh.supabase.co', 'sb_pu
 
 // El catálogo comienza vacío: solo se publicarán pistas con autorización y una URL de audio válida.
 const tracks = [];
+
+// Catálogo abierto de Wikimedia Commons: solo pistas con licencias comerciales compatibles
+// (CC0, CC BY y CC BY-SA); se excluyen licencias NC/ND y archivos pendientes de revisión.
+function cleanCommonsText(value = '') {
+  return String(value).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\\s+/g, ' ').trim();
+}
+async function searchCommonsMusic(term = 'music') {
+  const params = new URLSearchParams({
+    action: 'query', generator: 'search', gsrsearch: `filetype:audio ${term}`,
+    gsrnamespace: '6', gsrlimit: '50', prop: 'imageinfo|categories',
+    iiprop: 'url|extmetadata', cllimit: '100', format: 'json', origin: '*'
+  });
+  const response = await fetch('https://commons.wikimedia.org/w/api.php?' + params.toString());
+  if (!response.ok) throw new Error('No se pudo consultar el catálogo abierto.');
+  const payload = await response.json();
+  const pages = Object.values(payload.query?.pages || {});
+  return pages.flatMap(page => {
+    const info = page.imageinfo?.[0];
+    const meta = info?.extmetadata || {};
+    const license = cleanCommonsText(meta.LicenseShortName?.value || '');
+    const licenseUrl = meta.LicenseUrl?.value || '';
+    const categories = (page.categories || []).map(item => item.title || '');
+    const allowedLicense = /CC0|CC BY(?:-SA)?\\s?[34](?:\\.|$)/i.test(license) &&
+      !/NC|ND/i.test(license) && /(creativecommons.org\\/(licenses\\/by|publicdomain\\/zero))/i.test(licenseUrl);
+    const isAudio = /\\.(ogg|oga|mp3|wav|flac|opus)$/i.test(info?.url || '');
+    const isMusic = categories.some(name => /music|musical/i.test(name)) || /music|música|salsa|vallenato|jazz|classical|rock|pop|ambient/i.test(term);
+    const needsReview = categories.some(name => /license review needed|deletion|no permission/i.test(name));
+    if (!info?.url || !allowedLicense || !isAudio || !isMusic || needsReview) return [];
+    const artist = cleanCommonsText(meta.Artist?.value || meta.Credit?.value || 'Artista independiente');
+    const description = cleanCommonsText(meta.ImageDescription?.value || '');
+    const title = cleanCommonsText(page.title.replace(/^File:/, '').replace(/\\.(ogg|oga|mp3|wav|flac|opus)$/i, ''));
+    return [{
+      id: 'commons-' + page.pageid, title, artist: artist.slice(0, 180),
+      album: 'Música libre · Wikimedia Commons', genre: term === 'music' ? 'Internacional' : term,
+      duration: '—', url: info.url, color: 'ocean', license,
+      licenseUrl, sourceUrl: info.descriptionurl || ('https://commons.wikimedia.org/wiki/' + encodeURIComponent(page.title.replace(/ /g, '_'))),
+      description
+    }];
+  });
+}
 const genres = ['Todos','Popular','Vallenato','Salsa','Merengue','Reguetón','Urbano','Cumbia','Llanera','Carranga','Champeta','Internacional'];
 const emptyTrack = { id: 'miusi-empty', title: 'MIUSI K', artist: 'Selecciona una canción', album: 'Tu espacio musical', color: 'green', duration: '—', genre: 'Todos' };
 const LIBRARY_DB = 'miusi_k_local_library';
@@ -26,7 +66,7 @@ function App() {
   const [duration, setDuration] = useState(0);
   const [liked, setLiked] = useState(() => { try { return JSON.parse(localStorage.getItem('miusi_k_favorites') || '[]'); } catch { return []; } });
   const [localTracks, setLocalTracks] = useState([]);
-  const [onlineTracks, setOnlineTracks] = useState([]);
+  const [onlineTracks, setOnlineTracks] = useState([]);\n  const [commonsTracks, setCommonsTracks] = useState([]);\n  const [commonsLoading, setCommonsLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [session, setSession] = useState(null);
@@ -72,8 +112,8 @@ function App() {
   useEffect(() => { try { localStorage.setItem('miusi_k_favorites', JSON.stringify(liked)); } catch {} }, [liked]);
   useEffect(() => { let alive = true; readLocalAudio().then(rows => { if (alive) setLocalTracks(rows); }).catch(() => { if (alive) setPlaybackMessage('No se pudo abrir la biblioteca local de este dispositivo.'); }); return () => { alive = false; }; }, []);
 
-  const allTracks = [...onlineTracks, ...tracks, ...localTracks];
-  const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, onlineTracks, genre]);
+  const allTracks = [...onlineTracks, ...commonsTracks, ...tracks, ...localTracks];
+  const filtered = useMemo(() => allTracks.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(query.toLowerCase()) && (genre === 'Todos' || t.genre === genre)), [query, localTracks, onlineTracks, commonsTracks, genre]);
   const choose = (track) => {
     setActive(track);
     setCurrentTime(0);
@@ -108,6 +148,20 @@ function App() {
   };
   const downloadTrack = async (track) => { if (!track || !track.downloadAllowed || track.preview || !track.url) { setPlaybackMessage('Esta canción no tiene permiso de descarga offline.'); return; } try { setPlaybackMessage('Preparando descarga…'); const response = await fetch(track.url); if (!response.ok) throw new Error('No fue posible obtener el archivo.'); const blob = await response.blob(); if (!blob.type.startsWith('audio/')) throw new Error('El enlace no entregó un archivo de audio descargable.'); const objectUrl = URL.createObjectURL(blob); const anchor = document.createElement('a'); const safeName = (track.title + ' - ' + track.artist).replace(/[\\/:*?\"<>|]+/g,'_').slice(0,120); anchor.href = objectUrl; anchor.download = safeName + (blob.type.includes('mpeg') ? '.mp3' : blob.type.includes('ogg') ? '.ogg' : blob.type.includes('wav') ? '.wav' : '.audio'); document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(objectUrl), 30000); setPlaybackMessage('Descarga iniciada.'); } catch (error) { setPlaybackMessage('No se pudo descargar. El servidor puede bloquear descargas directas o el enlace no ser un archivo de audio compatible.'); } };
   const upload = async (e) => { const files = Array.from(e.target.files || []).filter(f => f.type.startsWith('audio/')); e.target.value=''; if (!files.length) { setPlaybackMessage('Selecciona archivos de audio compatibles.'); return; } try { const added = []; for (const [i,file] of files.entries()) { const id = Date.now()+i; await saveLocalAudio(file,id); added.push({id,title:file.name.replace(/\.[^.]+$/, ''),artist:'Tu dispositivo',album:'Archivos locales',genre:'Internacional',color:'ocean',duration:'—',url:URL.createObjectURL(file)}); } setLocalTracks(old => [...old,...added]); if (added[0]) choose(added[0]); setPlaybackMessage(files.length+' archivo(s) guardado(s) en la biblioteca de este dispositivo.'); } catch (error) { setPlaybackMessage('No se pudieron guardar los archivos. Revisa el espacio disponible del dispositivo e inténtalo de nuevo.'); } };
+  const discoverCommons = async () => {
+    const term = (query.trim() || (genre !== 'Todos' ? genre : 'music')).slice(0, 80);
+    setCommonsLoading(true);
+    setPlaybackMessage('Buscando música independiente con licencias abiertas…');
+    try {
+      const found = await searchCommonsMusic(term);
+      setCommonsTracks(found);
+      setPlaybackMessage(found.length
+        ? 'Se encontraron ' + found.length + ' pistas. Revisa los créditos y la licencia junto a cada canción.'
+        : 'No encontramos pistas verificables para esa búsqueda. Prueba con otro género o término.');
+    } catch (error) {
+      setPlaybackMessage('No se pudo conectar con el catálogo de música abierta. Inténtalo de nuevo más tarde.');
+    } finally { setCommonsLoading(false); }
+  };
   const toggleLike = (id) => setLiked(old => old.includes(id) ? old.filter(x=>x!==id) : [...old,id]);
   const playNext = (direction) => { if (!allTracks.length) { setPlaying(false); return; } const i = allTracks.findIndex(t=>t.id===active.id); choose(allTracks[(i+direction+allTracks.length)%allTracks.length]); };
   return <div className="app-shell">
@@ -125,8 +179,8 @@ function App() {
       <div className="content">
         <section className="welcome"><div><span className="eyebrow">TU MÚSICA, TU ESPACIO</span><h1>Que suene lo que<br/><em>te mueve.</em></h1><p>Descubre nuevos sonidos y disfruta tu música a tu manera.</p><button className="primary-btn" onClick={()=>{if(allTracks.length) choose(allTracks[0]); else setPlaybackMessage('El catálogo en línea está conectado; cuando haya canciones autorizadas aparecerán aquí.');}}><Play size={17} fill="currentColor"/> Explorar música</button></div><div className="hero-art"><div className="disc"><div className="disc-center"><Music2 size={34}/></div></div><span className="orbit orbit-one"/><span className="orbit orbit-two"/><span className="floating-note">♫</span></div></section>
         <section className="section"><div className="section-heading"><div><span className="eyebrow">SELECCIÓN MIUSI K</span><h2>{query ? 'Resultados' : tab==='Favoritos'?'Tus favoritos':'Para descubrir'}</h2></div><span className="muted">{filtered.length} canciones</span></div>
-          <div className="genre-filters">{genres.map(g=><button key={g} className={genre===g?'genre-chip selected':'genre-chip'} onClick={()=>setGenre(g)}>{g}</button>)}</div><div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}{t.preview?' · Vista previa':''}</b><span>{t.artist}</span></div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button>{t.downloadAllowed && !t.preview && <button className="download-track" onClick={()=>downloadTrack(t)} aria-label={'Descargar '+t.title} title="Descargar para escuchar sin internet"><Download size={16}/></button>}<span className="duration">{t.duration}</span></div>)}
-            {!filtered.length&&<div className="empty">{catalogLoading ? 'Cargando tu biblioteca…' : query ? 'No encontramos esa canción en tus archivos ni en el catálogo autorizado.' : 'Tu biblioteca está vacía. Agrega archivos de audio desde tu dispositivo para comenzar.'}</div>}
+          <div className="genre-filters">{genres.map(g=><button key={g} className={genre===g?'genre-chip selected':'genre-chip'} onClick={()=>setGenre(g)}>{g}</button>)}<button className="genre-chip commons-search" onClick={discoverCommons} disabled={commonsLoading}>{commonsLoading ? 'Buscando…' : '♫ Buscar música libre'}</button></div><div className="track-list">{(tab==='Favoritos'?filtered.filter(t=>liked.includes(t.id)):filtered).map((t,i)=><div className={active.id===t.id?'track-row active-track':'track-row'} key={t.id}><button className={'cover '+t.color} onClick={()=>choose(t)}>{active.id===t.id&&playing?<Pause size={18}/>:<Play size={18}/>}</button><div className="track-info" onClick={()=>choose(t)}><b>{t.title}{t.preview?' · Vista previa':''}</b><span>{t.artist}</span>{t.license && <a className="track-source" href={t.sourceUrl} target="_blank" rel="noreferrer">Créditos · {t.license}</a>}</div><span className="album-name">{t.album}</span><button className={liked.includes(t.id)?'like liked':'like'} onClick={()=>toggleLike(t.id)} aria-label="Me gusta"><Heart size={17} fill={liked.includes(t.id)?'currentColor':'none'}/></button>{t.downloadAllowed && !t.preview && <button className="download-track" onClick={()=>downloadTrack(t)} aria-label={'Descargar '+t.title} title="Descargar para escuchar sin internet"><Download size={16}/></button>}<span className="duration">{t.duration}</span></div>)}
+            {!filtered.length&&<div className="empty">{catalogLoading ? 'Cargando tu biblioteca…' : query ? 'No encontramos esa canción en tus archivos ni en el catálogo autorizado.' : 'Tu biblioteca está vacía. Usa «Buscar música libre» para explorar canciones autorizadas o agrega archivos propios.'}</div>}
             
           </div>
 
