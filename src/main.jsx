@@ -52,7 +52,7 @@ async function searchCommonsMusic(term = 'music') {
       const notRestricted = !/\b(NC|ND)\b/i.test(license);
       const categories = (page.categories || []).map(item => item.title || '');
       const flagged = categories.some(name => /license review needed|deletion|no permission/i.test(name));
-      if (!url || !isAudio || !licenseLinkAllowed || (!licenseNameAllowed && !/publicdomain\/zero/i.test(licenseUrl)) || !notRestricted || flagged) continue;
+      if (!url || !isAudio || !licenseLinkAllowed || !notRestricted || flagged) continue;
       const artist = cleanCommonsText(meta.Artist?.value || meta.Credit?.value || 'Artista independiente');
       const description = cleanCommonsText(meta.ImageDescription?.value || '');
       const title = cleanCommonsText((page.title || '').replace(/^File:/, '').replace(/\.(ogg|oga|mp3|wav|flac|opus|mid|midi)$/i, ''));
