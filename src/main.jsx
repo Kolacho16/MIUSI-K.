@@ -66,7 +66,9 @@ function App() {
   const [duration, setDuration] = useState(0);
   const [liked, setLiked] = useState(() => { try { return JSON.parse(localStorage.getItem('miusi_k_favorites') || '[]'); } catch { return []; } });
   const [localTracks, setLocalTracks] = useState([]);
-  const [onlineTracks, setOnlineTracks] = useState([]);\n  const [commonsTracks, setCommonsTracks] = useState([]);\n  const [commonsLoading, setCommonsLoading] = useState(false);
+  const [onlineTracks, setOnlineTracks] = useState([]);
+  const [commonsTracks, setCommonsTracks] = useState([]);
+  const [commonsLoading, setCommonsLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [session, setSession] = useState(null);
