@@ -14,38 +14,60 @@ function cleanCommonsText(value = '') {
   return String(value).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 }
 async function searchCommonsMusic(term = 'music') {
-  const params = new URLSearchParams({
-    action: 'query', generator: 'search', gsrsearch: `filetype:audio ${term}`,
-    gsrnamespace: '6', gsrlimit: '50', prop: 'imageinfo|categories',
-    iiprop: 'url|extmetadata', cllimit: '100', format: 'json', origin: '*'
-  });
-  const response = await fetch('https://commons.wikimedia.org/w/api.php?' + params.toString());
-  if (!response.ok) throw new Error('No se pudo consultar el catálogo abierto.');
-  const payload = await response.json();
-  const pages = Object.values(payload.query?.pages || {});
-  return pages.flatMap(page => {
-    const info = page.imageinfo?.[0];
-    const meta = info?.extmetadata || {};
-    const license = cleanCommonsText(meta.LicenseShortName?.value || '');
-    const licenseUrl = meta.LicenseUrl?.value || '';
-    const categories = (page.categories || []).map(item => item.title || '');
-    const allowedLicense = /CC0|CC BY(?:-SA)?\s?[34](?:\.|$)/i.test(license) &&
-      !/NC|ND/i.test(license) && /(creativecommons.org\/(licenses\/by|publicdomain\/zero))/i.test(licenseUrl);
-    const isAudio = /\.(ogg|oga|mp3|wav|flac|opus)$/i.test(info?.url || '');
-    const isMusic = categories.some(name => /music|musical/i.test(name)) || /music|música|salsa|vallenato|jazz|classical|rock|pop|ambient/i.test(term);
-    const needsReview = categories.some(name => /license review needed|deletion|no permission/i.test(name));
-    if (!info?.url || !allowedLicense || !isAudio || !isMusic || needsReview) return [];
-    const artist = cleanCommonsText(meta.Artist?.value || meta.Credit?.value || 'Artista independiente');
-    const description = cleanCommonsText(meta.ImageDescription?.value || '');
-    const title = cleanCommonsText(page.title.replace(/^File:/, '').replace(/\.(ogg|oga|mp3|wav|flac|opus)$/i, ''));
-    return [{
-      id: 'commons-' + page.pageid, title, artist: artist.slice(0, 180),
-      album: 'Música libre · Wikimedia Commons', genre: term === 'music' ? 'Internacional' : term,
-      duration: '—', url: info.url, color: 'ocean', license,
-      licenseUrl, sourceUrl: info.descriptionurl || ('https://commons.wikimedia.org/wiki/' + encodeURIComponent(page.title.replace(/ /g, '_'))),
-      description
-    }];
-  });
+  const normalized = String(term || 'music').trim();
+  const searchTerms = [...new Set([
+    normalized,
+    normalized.toLowerCase() === 'todos' || normalized.toLowerCase() === 'popular' ? 'music' : normalized + ' music',
+    'music audio'
+  ])];
+  const found = new Map();
+  for (const searchTerm of searchTerms) {
+    const params = new URLSearchParams({
+      action: 'query',
+      generator: 'search',
+      gsrsearch: searchTerm,
+      gsrnamespace: '6',
+      gsrlimit: '50',
+      prop: 'imageinfo|categories',
+      iiprop: 'url|mime|extmetadata',
+      cllimit: '50',
+      format: 'json',
+      origin: '*'
+    });
+    const response = await fetch('https://commons.wikimedia.org/w/api.php?' + params.toString(), {
+      headers: { Accept: 'application/json' }
+    });
+    if (!response.ok) continue;
+    const payload = await response.json();
+    const pages = Object.values(payload.query?.pages || {});
+    for (const page of pages) {
+      const info = page.imageinfo?.[0];
+      const meta = info?.extmetadata || {};
+      const license = cleanCommonsText(meta.LicenseShortName?.value || '');
+      const licenseUrl = cleanCommonsText(meta.LicenseUrl?.value || '');
+      const url = info?.url || '';
+      const isAudio = (info?.mime || '').startsWith('audio/') || /\.(ogg|oga|mp3|wav|flac|opus|mid|midi)$/i.test(url);
+      const licenseLinkAllowed = /creativecommons\.org\/(licenses\/(by|by-sa)|publicdomain\/zero)/i.test(licenseUrl);
+      const licenseNameAllowed = /\b(CC0|CC BY(?:-SA)? [34](?:\.0)?)\b/i.test(license);
+      const notRestricted = !/\b(NC|ND)\b/i.test(license);
+      const categories = (page.categories || []).map(item => item.title || '');
+      const flagged = categories.some(name => /license review needed|deletion|no permission/i.test(name));
+      if (!url || !isAudio || !licenseLinkAllowed || (!licenseNameAllowed && !/publicdomain\/zero/i.test(licenseUrl)) || !notRestricted || flagged) continue;
+      const artist = cleanCommonsText(meta.Artist?.value || meta.Credit?.value || 'Artista independiente');
+      const description = cleanCommonsText(meta.ImageDescription?.value || '');
+      const title = cleanCommonsText((page.title || '').replace(/^File:/, '').replace(/\.(ogg|oga|mp3|wav|flac|opus|mid|midi)$/i, ''));
+      found.set(page.pageid, {
+        id: 'commons-' + page.pageid, title, artist: artist.slice(0, 180),
+        album: 'Música libre · Wikimedia Commons',
+        genre: normalized.toLowerCase() === 'music' ? 'Internacional' : normalized,
+        duration: '—', url, color: 'ocean', license,
+        licenseUrl, sourceUrl: info.descriptionurl || ('https://commons.wikimedia.org/wiki/' + encodeURIComponent(page.title.replace(/ /g, '_'))),
+        description
+      });
+    }
+    if (found.size >= 12) break;
+  }
+  return [...found.values()];
 }
 const genres = ['Todos','Popular','Vallenato','Salsa','Merengue','Reguetón','Urbano','Cumbia','Llanera','Carranga','Champeta','Internacional'];
 const emptyTrack = { id: 'miusi-empty', title: 'MIUSI K', artist: 'Selecciona una canción', album: 'Tu espacio musical', color: 'green', duration: '—', genre: 'Todos' };
