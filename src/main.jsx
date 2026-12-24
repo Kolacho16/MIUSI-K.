@@ -157,6 +157,7 @@ function App() {
     try {
       const found = await searchCommonsMusic(term);
       setCommonsTracks(found);
+      setQuery('');
       setPlaybackMessage(found.length
         ? 'Se encontraron ' + found.length + ' pistas. Revisa los créditos y la licencia junto a cada canción.'
         : 'No encontramos pistas verificables para esa búsqueda. Prueba con otro género o término.');
