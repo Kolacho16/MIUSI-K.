@@ -16,39 +16,53 @@ function cleanCommonsText(value = '') {
 async function searchCommonsMusic(term = 'music') {
   const normalized = String(term || 'music').trim();
   const searchTerms = [...new Set([
+    'filetype:audio ' + normalized,
     normalized,
-    normalized.toLowerCase() === 'todos' || normalized.toLowerCase() === 'popular' ? 'music' : normalized + ' music',
+    'filetype:audio music',
     'music audio'
   ])];
   const found = new Map();
   for (const searchTerm of searchTerms) {
-    const params = new URLSearchParams({
+    const searchParams = new URLSearchParams({
       action: 'query',
-      generator: 'search',
-      gsrsearch: searchTerm,
-      gsrnamespace: '6',
-      gsrlimit: '50',
+      list: 'search',
+      srsearch: searchTerm,
+      srnamespace: '6',
+      srlimit: '50',
+      format: 'json',
+      origin: '*'
+    });
+    const searchResponse = await fetch('https://commons.wikimedia.org/w/api.php?' + searchParams.toString(), {
+      headers: { Accept: 'application/json' }
+    });
+    if (!searchResponse.ok) continue;
+    const searchPayload = await searchResponse.json();
+    const results = searchPayload.query?.search || [];
+    if (!results.length) continue;
+    const pageIds = results.map(item => item.pageid).filter(Boolean);
+    const infoParams = new URLSearchParams({
+      action: 'query',
+      pageids: pageIds.join('|'),
       prop: 'imageinfo|categories',
       iiprop: 'url|mime|extmetadata',
       cllimit: '50',
       format: 'json',
       origin: '*'
     });
-    const response = await fetch('https://commons.wikimedia.org/w/api.php?' + params.toString(), {
+    const infoResponse = await fetch('https://commons.wikimedia.org/w/api.php?' + infoParams.toString(), {
       headers: { Accept: 'application/json' }
     });
-    if (!response.ok) continue;
-    const payload = await response.json();
-    const pages = Object.values(payload.query?.pages || {});
+    if (!infoResponse.ok) continue;
+    const infoPayload = await infoResponse.json();
+    const pages = Object.values(infoPayload.query?.pages || {});
     for (const page of pages) {
       const info = page.imageinfo?.[0];
       const meta = info?.extmetadata || {};
-      const license = cleanCommonsText(meta.LicenseShortName?.value || '');
+      const license = cleanCommonsText(meta.LicenseShortName?.value || meta.License?.value || '');
       const licenseUrl = cleanCommonsText(meta.LicenseUrl?.value || '');
       const url = info?.url || '';
       const isAudio = (info?.mime || '').startsWith('audio/') || /\.(ogg|oga|mp3|wav|flac|opus|mid|midi)$/i.test(url);
       const licenseLinkAllowed = /creativecommons\.org\/(licenses\/(by|by-sa)|publicdomain\/zero)/i.test(licenseUrl);
-      const licenseNameAllowed = /\b(CC0|CC BY(?:-SA)? [34](?:\.0)?)\b/i.test(license);
       const notRestricted = !/\b(NC|ND)\b/i.test(license);
       const categories = (page.categories || []).map(item => item.title || '');
       const flagged = categories.some(name => /license review needed|deletion|no permission/i.test(name));
@@ -67,7 +81,7 @@ async function searchCommonsMusic(term = 'music') {
     }
     if (found.size >= 12) break;
   }
-  return [...found.values()];
+  return [...found.values()].slice(0, 30);
 }
 const genres = ['Todos','Popular','Vallenato','Salsa','Merengue','Reguetón','Urbano','Cumbia','Llanera','Carranga','Champeta','Internacional'];
 const emptyTrack = { id: 'miusi-empty', title: 'MIUSI K', artist: 'Selecciona una canción', album: 'Tu espacio musical', color: 'green', duration: '—', genre: 'Todos' };
