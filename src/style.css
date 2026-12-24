@@ -18,3 +18,8 @@
 .permission-check{display:flex;align-items:flex-start;gap:8px;max-width:100%;color:#d4dfd0;font-size:10px;line-height:1.45;flex-basis:100%;padding:7px 0}.permission-check input{width:15px;height:15px;flex:none;accent-color:#b5f36b;margin:0}
 
 .download-track,.download-now{background:none;border:0;color:#9eae9a;cursor:pointer;display:grid;place-items:center;padding:6px;border-radius:7px}.download-track:hover,.download-now:hover{color:#b5f36b;background:#28352a}.download-permission{grid-column:1/-1}.track-row{grid-template-columns:43px minmax(120px,1.2fr) minmax(100px,1fr) 30px 30px 42px}@media(max-width:800px){.track-row{grid-template-columns:40px minmax(90px,1fr) 28px 28px 38px;gap:6px}.track-row .album-name{display:none}}
+
+.commons-search{border-color:#9acb66;color:#c8f68e;font-weight:800}
+.commons-search:disabled{opacity:.65;cursor:wait}
+.track-source{display:inline-block;margin-top:4px;color:#b5f36b;font-size:10px;text-decoration:underline;text-underline-offset:2px}
+.track-source:hover{color:#e1ffc0}
